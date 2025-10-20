@@ -6,28 +6,33 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Google OAuth routes
   app.get('/api/auth/google', (req, res) => {
     const clientId = process.env.GOOGLE_CLIENT_ID;
+    const { state } = req.query;
     
     if (!clientId) {
       return res.status(500).send('Google OAuth not configured. Please add GOOGLE_CLIENT_ID to environment secrets.');
     }
 
+    if (!state || typeof state !== 'string') {
+      return res.status(400).send('Missing or invalid state parameter');
+    }
+
     const redirectUri = `${req.protocol}://${req.get('host')}/api/auth/google/callback`;
     const scope = 'email profile';
     
-    const authUrl = `https://accounts.google.com/o/oauth2/v2/auth?client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=code&scope=${encodeURIComponent(scope)}`;
+    const authUrl = `https://accounts.google.com/o/oauth2/v2/auth?client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=code&scope=${encodeURIComponent(scope)}&state=${encodeURIComponent(state)}`;
     
     res.redirect(authUrl);
   });
 
   app.get('/api/auth/google/callback', async (req, res) => {
-    const { code } = req.query;
+    const { code, state } = req.query;
     const clientId = process.env.GOOGLE_CLIENT_ID;
     const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
 
-    if (!code || !clientId || !clientSecret) {
+    if (!code || !state || !clientId || !clientSecret) {
       return res.send(`
         <script>
-          window.opener.postMessage({ type: 'GOOGLE_AUTH_ERROR', error: 'OAuth configuration error' }, window.location.origin);
+          window.opener.postMessage({ type: 'GOOGLE_AUTH_ERROR', error: 'OAuth configuration error or missing state' }, window.location.origin);
           window.close();
         </script>
       `);
@@ -69,9 +74,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
         picture: userInfo.picture,
       };
 
+      // Validate state on client side by sending it back
       res.send(`
         <script>
-          window.opener.postMessage({ type: 'GOOGLE_AUTH_SUCCESS', user: ${JSON.stringify(user)} }, window.location.origin);
+          const state = '${(state as string).replace(/'/g, "\\'")}';
+          const storedState = window.opener?.sessionStorage?.getItem('google_oauth_state');
+          
+          if (state !== storedState) {
+            window.opener.postMessage({ type: 'GOOGLE_AUTH_ERROR', error: 'State validation failed (CSRF protection)' }, window.location.origin);
+          } else {
+            window.opener.postMessage({ type: 'GOOGLE_AUTH_SUCCESS', user: ${JSON.stringify(user)} }, window.location.origin);
+          }
           window.close();
         </script>
       `);
