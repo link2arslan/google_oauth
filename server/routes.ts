@@ -3,11 +3,88 @@ import { createServer, type Server } from "http";
 import { storage } from "./storage";
 
 export async function registerRoutes(app: Express): Promise<Server> {
-  // put application routes here
-  // prefix all routes with /api
+  // Google OAuth routes
+  app.get('/api/auth/google', (req, res) => {
+    const clientId = process.env.GOOGLE_CLIENT_ID;
+    
+    if (!clientId) {
+      return res.status(500).send('Google OAuth not configured. Please add GOOGLE_CLIENT_ID to environment secrets.');
+    }
 
-  // use storage to perform CRUD operations on the storage interface
-  // e.g. storage.insertUser(user) or storage.getUserByUsername(username)
+    const redirectUri = `${req.protocol}://${req.get('host')}/api/auth/google/callback`;
+    const scope = 'email profile';
+    
+    const authUrl = `https://accounts.google.com/o/oauth2/v2/auth?client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=code&scope=${encodeURIComponent(scope)}`;
+    
+    res.redirect(authUrl);
+  });
+
+  app.get('/api/auth/google/callback', async (req, res) => {
+    const { code } = req.query;
+    const clientId = process.env.GOOGLE_CLIENT_ID;
+    const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
+
+    if (!code || !clientId || !clientSecret) {
+      return res.send(`
+        <script>
+          window.opener.postMessage({ type: 'GOOGLE_AUTH_ERROR', error: 'OAuth configuration error' }, window.location.origin);
+          window.close();
+        </script>
+      `);
+    }
+
+    try {
+      const redirectUri = `${req.protocol}://${req.get('host')}/api/auth/google/callback`;
+      
+      // Exchange code for tokens
+      const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          code: code as string,
+          client_id: clientId,
+          client_secret: clientSecret,
+          redirect_uri: redirectUri,
+          grant_type: 'authorization_code',
+        }),
+      });
+
+      const tokens = await tokenResponse.json();
+
+      if (!tokens.access_token) {
+        throw new Error('Failed to get access token');
+      }
+
+      // Get user info
+      const userResponse = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
+        headers: { Authorization: `Bearer ${tokens.access_token}` },
+      });
+
+      const userInfo = await userResponse.json();
+
+      const user = {
+        id: userInfo.id,
+        email: userInfo.email,
+        name: userInfo.name,
+        picture: userInfo.picture,
+      };
+
+      res.send(`
+        <script>
+          window.opener.postMessage({ type: 'GOOGLE_AUTH_SUCCESS', user: ${JSON.stringify(user)} }, window.location.origin);
+          window.close();
+        </script>
+      `);
+    } catch (error) {
+      console.error('Google OAuth error:', error);
+      res.send(`
+        <script>
+          window.opener.postMessage({ type: 'GOOGLE_AUTH_ERROR', error: 'Authentication failed' }, window.location.origin);
+          window.close();
+        </script>
+      `);
+    }
+  });
 
   const httpServer = createServer(app);
 
