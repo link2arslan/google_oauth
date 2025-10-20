@@ -1,10 +1,10 @@
 import { useState } from 'react';
-import { signInWithGoogle, type GoogleAuthUser } from '@/lib/firebase';
+import { loginWithGoogle, type GoogleUser } from '@/lib/googleAuth';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 
 export default function Login() {
-  const [user, setUser] = useState<GoogleAuthUser | null>(null);
+  const [user, setUser] = useState<GoogleUser | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -13,7 +13,7 @@ export default function Login() {
     setError(null);
     
     try {
-      const userObject = await signInWithGoogle();
+      const userObject = await loginWithGoogle();
       setUser(userObject);
       console.log('Authenticated user:', userObject);
     } catch (err) {
